@@ -24,7 +24,8 @@ import (
 	"github.com/peterbourgon/ff/v3/ffcli"
 	"github.com/tailscale/hujson"
 	"golang.org/x/oauth2/clientcredentials"
-	"tailscale.com/client/tailscale"
+	tsclient "tailscale.com/client/tailscale"
+	"tailscale.com/internal/client/tailscale"
 	"tailscale.com/util/httpm"
 )
 
@@ -169,14 +170,24 @@ func main() {
 	apiKey, ok := os.LookupEnv("TS_API_KEY")
 	oauthId, oiok := os.LookupEnv("TS_OAUTH_ID")
 	oauthSecret, osok := os.LookupEnv("TS_OAUTH_SECRET")
-	if !ok && (!oiok || !osok) {
-		log.Fatal("set envvar TS_API_KEY to your Tailscale API key or TS_OAUTH_ID and TS_OAUTH_SECRET to your Tailscale OAuth ID and Secret")
+	idToken, idok := os.LookupEnv("TS_ID_TOKEN")
+
+	if !ok && (!oiok || (!osok && !idok)) {
+		log.Fatal("set envvar TS_API_KEY to your Tailscale API key, TS_OAUTH_ID and TS_OAUTH_SECRET to a Tailscale OAuth ID and Secret, or TS_OAUTH_ID and TS_ID_TOKEN to a Tailscale federated identity Client ID and OIDC identity token")
 	}
-	if apiKey != "" && (oauthId != "" || oauthSecret != "") {
-		log.Fatal("set either the envvar TS_API_KEY or TS_OAUTH_ID and TS_OAUTH_SECRET")
+	if apiKey != "" && (oauthId != "" || (oauthSecret != "" && idToken != "")) {
+		log.Fatal("set either the envvar TS_API_KEY, TS_OAUTH_ID and TS_OAUTH_SECRET, or TS_OAUTH_ID and TS_ID_TOKEN")
 	}
 	var client *http.Client
-	if oiok && (oauthId != "" || oauthSecret != "") {
+	if idok {
+		if exchangeJWTForToken, ok := tailscale.HookExchangeJWTForTokenViaWIF.GetOk(); ok {
+			var err error
+			apiKey, err = exchangeJWTForToken(context.Background(), fmt.Sprintf("https://%s", *apiServer), oauthId, idToken)
+			if err != nil {
+				log.Fatal(err)
+			}
+		}
+	} else if oiok && (oauthId != "" || oauthSecret != "") {
 		// Both should ideally be set, but if either are non-empty it means the user had an intent
 		// to set _something_, so they should receive the oauth error flow.
 		oauthConfig := &clientcredentials.Config{
@@ -346,7 +357,7 @@ var lineColMessageSplit = regexp.MustCompile(`line ([0-9]+), column ([0-9]+): (.
 
 // ACLGitopsTestError is redefined here so we can add a custom .Error() response
 type ACLGitopsTestError struct {
-	tailscale.ACLTestError
+	tsclient.ACLTestError
 }
 
 func (ate ACLGitopsTestError) Error() string {
