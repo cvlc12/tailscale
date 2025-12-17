@@ -34,16 +34,11 @@ spec:
       securityContext:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if or .Values.oauth.clientSecret .Values.oauth.audience }}
       volumes:
-        {{- if .Values.oauth.clientSecret }}
+        {{- if or .Values.oauthSecretVolume .Values.oauth.audience }}
+        {{- with .Values.oauthSecretVolume }}
         - name: oauth
-          {{- with .Values.oauthSecretVolume }}
           {{- toYaml . | nindent 10 }}
-          {{- else }}
-          secret:
-            secretName: operator-oauth
-          {{- end }}
         {{- else }}
         - name: oidc-jwt
           projected:
@@ -54,7 +49,11 @@ spec:
                 expirationSeconds: 3600
                 path: token
         {{- end }}
-      {{- end }}
+        {{- else }}
+          - name: oauth
+            secret:
+              secretName: operator-oauth
+        {{- end }}
       containers:
         - name: operator
           {{- with .Values.operatorConfig.securityContext }}
